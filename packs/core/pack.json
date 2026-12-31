@@ -1,0 +1,42 @@
+{
+  "title": "Core",
+  "description": "Review, test, debug and planning helpers for any project, plus file protection and formatting hooks.",
+  "tools": [{ "command": "git", "why": "code review and prepare-pr compare your changes with Git" }],
+  "hooks": [
+    { "event": "before-edit", "script": "protect-files.mjs" },
+    { "event": "after-edit", "script": "format-file.mjs" }
+  ],
+  "protectedFiles": [
+    ".env",
+    ".env.local",
+    ".env.*.local",
+    ".env.development",
+    ".env.staging",
+    ".env.production",
+    ".env.test",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.keystore",
+    "*.ppk",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "deno.lock",
+    "Cargo.lock",
+    "poetry.lock",
+    "uv.lock",
+    "Gemfile.lock",
+    "composer.lock",
+    "conan.lock"
+  ]
+}

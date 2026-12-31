@@ -1,0 +1,41 @@
+{
+  "name": "agent-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Set up AI coding agents in your project: subagents, skills, hooks and project instructions.",
+  "license": "MIT-0",
+  "author": "jikoaldreisy",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jikoaldreisy/agent-workspace.git"
+  },
+  "type": "module",
+  "bin": {
+    "agent-workspace": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "packs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "node scripts/run-tests.mjs",
+    "validate": "npm run build && node scripts/validate-packs.mjs",
+    "check": "npm run lint && npm run typecheck && npm test && npm run validate"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^20.19.43",
+    "typescript": "^7.1.2"
+  }
+}
