@@ -1,0 +1,4 @@
+- Find build, test and lint commands in this repository (manifests, Makefile, CI config, README) before running anything. Don't assume a package manager, framework or board.
+- After changing code, run the checks that cover it and fix what fails. Report any check you couldn't run.
+- Reviewer agents can only read and search. When you delegate a review, include the diff or the list of changed files in the prompt.
+- Env files (except `.env.example`), private keys and lockfiles must not be edited, including through shell commands. Update lockfiles by running the project's package manager.
