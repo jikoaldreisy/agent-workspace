@@ -1,0 +1,14 @@
+{
+  "title": "C/C++ and firmware",
+  "description": "Firmware review, drivers and flashing for C and C++ projects (CMake, PlatformIO, ESP-IDF, Zephyr, Arduino).",
+  "tools": [
+    { "command": "cmake", "whenFile": "CMakeLists.txt", "why": "this project builds with CMake" },
+    { "command": "pio", "whenFile": "platformio.ini", "why": "this project builds with PlatformIO" },
+    { "command": "west", "whenFile": "west.yml", "why": "this project builds with Zephyr's west tool" },
+    {
+      "command": "idf.py",
+      "whenFile": "sdkconfig",
+      "why": "this project builds with ESP-IDF; its export script must be loaded in the shell that starts the agent"
+    }
+  ]
+}

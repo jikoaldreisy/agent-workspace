@@ -1,0 +1,1 @@
+- C/C++: read the board, MCU and toolchain from the build files. Never guess pins, register addresses or clock settings; find them in the code, the devicetree or a datasheet, or ask. Never flash, erase or reset a device unless the user started `flash-device` and confirmed the target.

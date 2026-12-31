@@ -1,0 +1,1 @@
+- React: before adding a component, hook or style, look for an existing one to reuse, and copy the conventions of the nearest similar component.

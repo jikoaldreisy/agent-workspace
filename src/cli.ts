@@ -25,6 +25,7 @@ Options:
   --dry-run                       Show what would change without writing anything
   --yes, -y                       Don't ask for confirmation
   --force                         Replace existing files that differ from the packaged ones
+  --workspaces                    Also protect sessions started in package folders (monorepos)
   --help, -h                      Show this help
   --version, -v                   Show the version`;
 
@@ -39,6 +40,7 @@ function parse(argv: string[]) {
         "dry-run": { type: "boolean", default: false },
         yes: { type: "boolean", short: "y", default: false },
         force: { type: "boolean", default: false },
+        workspaces: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
         version: { type: "boolean", short: "v", default: false },
       },
@@ -67,11 +69,19 @@ async function main(argv: string[]): Promise<number> {
   if (command !== "add" && rest.length > 0) throw usageError(`Unexpected argument: ${rest.join(" ")}`);
   if (command === "add" && rest.length === 0)
     throw usageError("Name a pack to add, e.g. agent-workspace add react");
+  if (values.workspaces && command !== "init" && command !== "add") {
+    throw usageError("--workspaces only works with init and add");
+  }
   if (command !== "init" && values.stack !== undefined) throw usageError("--stack only works with init");
 
   const root = process.cwd();
   const adapter = getAdapter(values.agent);
-  const options = { dryRun: values["dry-run"], yes: values.yes, force: values.force };
+  const options = {
+    dryRun: values["dry-run"],
+    yes: values.yes,
+    force: values.force,
+    workspaces: values.workspaces,
+  };
   switch (command) {
     case "init":
       return init(root, adapter, {

@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const PRETTIER_NAMES = [
   ".prettierrc",
@@ -99,8 +100,10 @@ function rustfmt(file, { dir, dirs }) {
 }
 
 function main(input) {
-  const { tool_input: toolInput, cwd } = JSON.parse(input);
-  const root = realpathSync(process.env.CLAUDE_PROJECT_DIR ?? cwd);
+  const { tool_input: toolInput } = JSON.parse(input);
+  // This script lives in <root>/.claude/hooks/agent-workspace/. CLAUDE_PROJECT_DIR may be a
+  // package folder below the root, where a shared formatter configuration wouldn't be found.
+  const root = realpathSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."));
   const file = realpathSync(toolInput.file_path);
   const relative = path.relative(root, file);
   const segments = relative.split(path.sep);

@@ -2,7 +2,7 @@ import type { Adapter, AdapterOutput } from "./adapters/types.js";
 import type { Detection } from "./detect.js";
 import { readInstalledPacks, renderBlock, upsertBlock } from "./merge/markers.js";
 import { mergeSettings } from "./merge/settings.js";
-import { loadPack } from "./packs.js";
+import { CORE, loadPack } from "./packs.js";
 import { readInside } from "./safe-path.js";
 import { sameText } from "./text.js";
 
@@ -65,26 +65,22 @@ export function buildPlan(
   adapter: Adapter,
   packNames: string[],
   detections: Detection[],
-  options: { force: boolean },
+  options: { force: boolean; packageDirs: string[] },
 ): Plan {
-  const output = adapter.render(
-    packNames.map((name) => loadPack(name)),
-    detections,
-  );
+  const packs = packNames.map((name) => loadPack(name));
+  const output = adapter.render(packs, detections);
   const changes: Change[] = [planInstructions(root, adapter, output, packNames)];
 
-  if (output.settings) {
-    const { path, additions } = output.settings;
+  const settings = [
+    ...(output.settings ? [output.settings] : []),
+    ...options.packageDirs.map((dir) => adapter.packageSettings(packs, dir)),
+  ];
+  for (const { path, additions } of settings) {
     const before = readInside(root, path);
     const { text, added } = mergeSettings(before, additions, path);
     const kind = before === undefined ? "create" : added.length > 0 ? "update" : "unchanged";
-    changes.push({
-      path,
-      kind,
-      before,
-      after: text,
-      ...(kind === "update" ? { note: `adds ${added.join(", ")}` } : {}),
-    });
+    const note = kind === "update" ? { note: `adds ${added.join(", ")}` } : {};
+    changes.push({ path, kind, before, after: text, ...note });
   }
 
   for (const { path, content } of output.files) {
@@ -99,4 +95,11 @@ export function buildPlan(
 
 export function pendingChanges(plan: Plan): Change[] {
   return plan.changes.filter((change) => ["create", "update", "overwrite"].includes(change.kind));
+}
+
+/** Whether a package folder already has settings that agent-workspace added. */
+export function isPackageProtected(root: string, adapter: Adapter, dir: string): boolean {
+  const { path, additions } = adapter.packageSettings([loadPack(CORE)], dir);
+  const text = readInside(root, path);
+  return text !== undefined && additions.hooks.some((hook) => text.includes(hook.identity));
 }

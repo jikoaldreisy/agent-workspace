@@ -13,9 +13,13 @@ export interface Detection {
 
 export interface DetectionResult {
   detections: Detection[];
+  /** Folders below the root that hold a package or stack of their own. */
+  packageDirs: string[];
   warnings: string[];
 }
 
+/** Manifests that mark a folder as a package someone may start an agent in. */
+const PACKAGE_FILES = new Set(["package.json", "Cargo.toml"]);
 const MAX_DEPTH = 4;
 const MAX_DIRS = 5000;
 const SKIP_DIRS = new Set([
@@ -76,6 +80,7 @@ function packageStacks(file: string): Array<readonly [string, Stack]> {
 export function detectStacks(root: string): DetectionResult {
   const detections: Detection[] = [];
   const warnings: string[] = [];
+  const packageDirs = new Set<string>();
   const queue: Array<{ dir: string; depth: number }> = [{ dir: ".", depth: 0 }];
 
   for (let visited = 0; queue.length > 0; visited++) {
@@ -104,6 +109,7 @@ export function detectStacks(root: string): DetectionResult {
         continue;
       }
       if (!entry.isFile()) continue;
+      if (PACKAGE_FILES.has(entry.name)) packageDirs.add(dir);
       const stack = FILE_STACKS.get(entry.name);
       if (stack) add(stack, relative);
       if (entry.name.endsWith(".ino")) add("embedded-c", relative);
@@ -132,5 +138,7 @@ export function detectStacks(root: string): DetectionResult {
     (a, b) =>
       STACKS.indexOf(a.stack) - STACKS.indexOf(b.stack) || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0),
   );
-  return { detections, warnings };
+  for (const { dir } of detections) packageDirs.add(dir);
+  packageDirs.delete(".");
+  return { detections, packageDirs: [...packageDirs].sort(), warnings };
 }

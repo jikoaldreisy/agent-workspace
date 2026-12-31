@@ -41,3 +41,15 @@ test("warns about an invalid package.json and carries on", (t) => {
   assert.equal(detections[0]?.stack, "rust");
   assert.match(warnings[0] ?? "", /package\.json is not valid JSON/);
 });
+
+test("lists package folders, including ones without a known stack", (t) => {
+  const root = fixture(t, "monorepo");
+  write(root, "packages/utils/package.json", "{}");
+  assert.deepEqual(detectStacks(root).packageDirs, [
+    "apps/api",
+    "apps/web",
+    "firmware",
+    "packages/utils",
+    "tools/cli",
+  ]);
+});

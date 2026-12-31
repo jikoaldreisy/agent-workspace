@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { Adapter } from "../adapters/types.js";
 import { applyPlan } from "../apply.js";
-import type { Detection } from "../detect.js";
+import type { DetectionResult } from "../detect.js";
 import { UserError } from "../errors.js";
 import { buildPlan, pendingChanges } from "../plan.js";
 import { ask, isInteractive, isNo, log, printPlan, warn } from "../ui.js";
@@ -12,6 +12,8 @@ export interface InstallOptions {
   dryRun: boolean;
   yes: boolean;
   force: boolean;
+  /** Also protect sessions started in package folders. */
+  workspaces: boolean;
 }
 
 /** Refuse places where installing "into the project" would really mean something wider. */
@@ -36,10 +38,15 @@ export async function install(
   root: string,
   adapter: Adapter,
   packs: string[],
-  detections: Detection[],
+  { detections, packageDirs }: DetectionResult,
   options: InstallOptions,
 ): Promise<boolean> {
-  const plan = buildPlan(root, adapter, packs, detections, { force: options.force });
+  const plan = buildPlan(root, adapter, packs, detections, {
+    force: options.force,
+    packageDirs: options.workspaces ? packageDirs : [],
+  });
+  if (options.workspaces && packageDirs.length === 0)
+    warn("--workspaces: no package folders found below this one.");
   log(`Packs: ${packs.join(", ")}`);
   log(`Files for ${adapter.title}:`);
   printPlan(plan);

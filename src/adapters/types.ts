@@ -31,4 +31,6 @@ export interface Adapter {
   installUrl: string;
   instructionPaths: string[];
   render(packs: Pack[], detections: Detection[]): AdapterOutput;
+  /** Settings that protect sessions started in a package folder instead of the root. */
+  packageSettings(packs: Pack[], dir: string): { path: string; additions: SettingsAdditions };
 }

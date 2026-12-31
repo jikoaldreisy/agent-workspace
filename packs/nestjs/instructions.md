@@ -1,0 +1,1 @@
+- NestJS: validate input with DTOs, keep controllers thin, and put business logic in services. Never run a migration against a database unless the user started `db-migration` and confirmed the target.

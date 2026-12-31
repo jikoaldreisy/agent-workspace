@@ -1,0 +1,5 @@
+{
+  "title": "Rust",
+  "description": "Review and module creation for Rust crates, including no_std targets.",
+  "tools": [{ "command": "cargo", "why": "the Rust skills build and test with it" }]
+}
