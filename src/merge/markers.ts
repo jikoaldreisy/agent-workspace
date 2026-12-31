@@ -1,13 +1,16 @@
 import { UserError } from "../errors.js";
 import { matchEol, toLf } from "../text.js";
 
-const START = /^<!-- agent-workspace:start(?: packs=([a-z0-9,-]*))? -->[ \t]*$/;
+const START = /^<!-- agent-workspace:start((?: [a-z]+=[a-z0-9,-]*)*) -->[ \t]*$/;
 const END = /^<!-- agent-workspace:end -->[ \t]*$/;
+
+/** Installed packs by marker key. AGENTS.md is shared, so each tool records its own list. */
+export type InstalledPacks = Record<string, string[]>;
 
 interface Block {
   start: number;
   end: number;
-  packs: string[];
+  packs: InstalledPacks;
 }
 
 function findBlock(lines: string[], file: string): Block | undefined {
@@ -21,17 +24,30 @@ function findBlock(lines: string[], file: string): Block | undefined {
       `${file} has damaged agent-workspace markers. Keep exactly one "<!-- agent-workspace:start ... -->" line followed by one "<!-- agent-workspace:end -->" line, or delete both. Nothing was written.`,
     );
   }
-  const packs = (START.exec(lines[start] ?? "")?.[1] ?? "").split(",").filter(Boolean);
+  const packs: InstalledPacks = {};
+  for (const field of (START.exec(lines[start] ?? "")?.[1] ?? "").split(" ").filter(Boolean)) {
+    const [key = "", value = ""] = field.split("=");
+    packs[key] = value.split(",").filter(Boolean);
+  }
   return { start, end, packs };
 }
 
 /** Packs recorded in the block, or undefined when the file has no block. */
-export function readInstalledPacks(text: string, file: string): string[] | undefined {
+export function readInstalledPacks(text: string, file: string): InstalledPacks | undefined {
   return findBlock(toLf(text.replace(/^\uFEFF/, "")).split("\n"), file)?.packs;
 }
 
-export function renderBlock(packs: string[], content: string): string {
-  return `<!-- agent-workspace:start packs=${packs.join(",")} -->\n${content.trim()}\n<!-- agent-workspace:end -->`;
+/** Whether the file has anything besides the block. */
+export function hasOwnContent(text: string, file: string): boolean {
+  const lines = toLf(text.replace(/^\uFEFF/, "")).split("\n");
+  const block = findBlock(lines, file);
+  if (block) lines.splice(block.start, block.end - block.start + 1);
+  return lines.some((line) => line.trim() !== "");
+}
+
+export function renderBlock(packs: InstalledPacks, content: string): string {
+  const fields = Object.entries(packs).map(([key, names]) => ` ${key}=${names.join(",")}`);
+  return `<!-- agent-workspace:start${fields.join("")} -->\n${content.trim()}\n<!-- agent-workspace:end -->`;
 }
 
 /** Replace the block in `text`, or append it. Everything outside the block is kept as is. */

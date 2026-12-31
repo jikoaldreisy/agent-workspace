@@ -1,22 +1,18 @@
 import { UserError } from "../errors.js";
 import { matchEol } from "../text.js";
 
-export interface HookHandler {
-  type: "command";
-  command: string;
-  args: string[];
-  timeout: number;
-}
-
 export interface HookEntry {
   event: string;
-  matcher: string;
-  handler: HookHandler;
-  /** A handler that mentions this path is treated as already installed. */
+  /** What to append to the event's list, in the tool's own format. */
+  entry: Record<string, unknown>;
+  /** An entry that mentions this path is treated as already installed. */
   identity: string;
 }
 
 export interface SettingsAdditions {
+  /** Top-level values to set when they are absent. */
+  defaults?: Record<string, unknown>;
+  /** Rules for permissions.deny. */
   deny: string[];
   hooks: HookEntry[];
 }
@@ -67,6 +63,12 @@ export function mergeSettings(
   const settings = existing?.trim() ? parseSettings(existing, file) : {};
   const added: string[] = [];
 
+  for (const [key, value] of Object.entries(additions.defaults ?? {})) {
+    if (settings[key] !== undefined) continue;
+    settings[key] = value;
+    added.push(key);
+  }
+
   if (additions.deny.length > 0) {
     const permissions = child<Json>(settings, "permissions", {}, isObject, `${file}: permissions`);
     const deny = child<unknown[]>(permissions, "deny", [], Array.isArray, `${file}: permissions.deny`);
@@ -77,10 +79,10 @@ export function mergeSettings(
 
   if (additions.hooks.length > 0) {
     const hooks = child<Json>(settings, "hooks", {}, isObject, `${file}: hooks`);
-    for (const { event, matcher, handler, identity } of additions.hooks) {
+    for (const { event, entry, identity } of additions.hooks) {
       const groups = child<unknown[]>(hooks, event, [], Array.isArray, `${file}: hooks.${event}`);
       if (hasHook(groups, identity)) continue;
-      groups.push({ matcher, hooks: [handler] });
+      groups.push(entry);
       added.push(`${event} hook`);
     }
   }

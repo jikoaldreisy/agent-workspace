@@ -1,8 +1,17 @@
-import type { Adapter, AdapterOutput } from "./adapters/types.js";
+import { ADAPTERS } from "./adapters/index.js";
+import type { Adapter, Merge } from "./adapters/types.js";
 import type { Detection } from "./detect.js";
-import { readInstalledPacks, renderBlock, upsertBlock } from "./merge/markers.js";
+import { renderInstructions } from "./instructions.js";
+import { mergeIgnore } from "./merge/ignore.js";
+import {
+  hasOwnContent,
+  type InstalledPacks,
+  readInstalledPacks,
+  renderBlock,
+  upsertBlock,
+} from "./merge/markers.js";
 import { mergeSettings } from "./merge/settings.js";
-import { CORE, loadPack } from "./packs.js";
+import { availablePacks, CORE, loadPack } from "./packs.js";
 import { readInside } from "./safe-path.js";
 import { sameText } from "./text.js";
 
@@ -27,23 +36,44 @@ export interface Installed {
   /** The instructions file that holds, or would hold, the generated block. */
   file: string;
   text: string | undefined;
+  /** Packs installed for this tool; undefined when it isn't installed. */
   packs: string[] | undefined;
+  /** Packs of every tool that shares the file, by marker key. */
+  recorded: InstalledPacks;
 }
 
 /** Find the instructions file: one with our block, else the first that exists, else the default. */
 export function findInstalled(root: string, adapter: Adapter): Installed {
   const found = adapter.instructionPaths.map((file): Installed => {
     const text = readInside(root, file);
-    return { file, text, packs: text === undefined ? undefined : readInstalledPacks(text, file) };
+    const recorded = (text === undefined ? undefined : readInstalledPacks(text, file)) ?? {};
+    return { file, text, packs: recorded[adapter.markerKey], recorded };
   });
   return (found.find((f) => f.packs) ?? found.find((f) => f.text !== undefined) ?? found[0]) as Installed;
 }
 
-function planInstructions(root: string, adapter: Adapter, output: AdapterOutput, packs: string[]): Change {
-  const { file, text } = findInstalled(root, adapter);
-  const block = renderBlock(packs, output.instructions.content);
+function planInstructions(root: string, adapter: Adapter, packs: string[], detections: Detection[]): Change {
+  const { file, text, recorded } = findInstalled(root, adapter);
+  // Tools that share the file share one block, written in a fixed order so that running init
+  // for one tool never undoes the other's.
+  const all: InstalledPacks = { ...recorded, [adapter.markerKey]: packs };
+  const sharing = ADAPTERS.filter((a) => a.instructionPaths.includes(file) && all[a.markerKey]);
+  const ordered = Object.fromEntries(sharing.map((a) => [a.markerKey, all[a.markerKey] ?? []]));
+  const names = new Set(Object.values(ordered).flat());
+  const content = renderInstructions(
+    availablePacks()
+      .filter((name) => names.has(name))
+      .map((name) => loadPack(name)),
+    detections,
+    { skillCall: adapter.skillCall, notes: sharing.flatMap((a) => a.notes) },
+  );
+  const block = renderBlock(ordered, content);
   if (text === undefined) {
-    const imports = output.instructions.importIfPresent.filter((p) => readInside(root, p) !== undefined);
+    // A file that only holds our block for another tool has nothing worth importing.
+    const imports = adapter.importIfPresent.filter((p) => {
+      const other = readInside(root, p);
+      return other !== undefined && hasOwnContent(other, p);
+    });
     const head = imports.map((p) => `@${p}\n`).join("");
     return {
       path: file,
@@ -59,6 +89,23 @@ function planInstructions(root: string, adapter: Adapter, output: AdapterOutput,
     : { path: file, kind: "update", before: text, after, note: "agent-workspace block only" };
 }
 
+function planMerge(root: string, merge: Merge): Change {
+  const { path } = merge;
+  const before = readInside(root, path);
+  let after: string;
+  let added: string[];
+  if (merge.kind === "settings") {
+    ({ text: after, added } = mergeSettings(before, merge.additions, path));
+  } else {
+    const result = mergeIgnore(before, merge.patterns);
+    after = result.text;
+    added = result.added > 0 ? [`${result.added} patterns`] : [];
+  }
+  if (before === undefined) return { path, kind: "create", before, after };
+  if (added.length === 0) return { path, kind: "unchanged", before, after };
+  return { path, kind: "update", before, after, note: `adds ${added.join(", ")}` };
+}
+
 /** Compute every change without writing anything. Throws if any part can't be done safely. */
 export function buildPlan(
   root: string,
@@ -68,20 +115,15 @@ export function buildPlan(
   options: { force: boolean; packageDirs: string[] },
 ): Plan {
   const packs = packNames.map((name) => loadPack(name));
-  const output = adapter.render(packs, detections);
-  const changes: Change[] = [planInstructions(root, adapter, output, packNames)];
-
-  const settings = [
-    ...(output.settings ? [output.settings] : []),
-    ...options.packageDirs.map((dir) => adapter.packageSettings(packs, dir)),
+  const output = adapter.render(packs);
+  const merges = [
+    ...output.merges,
+    ...options.packageDirs.flatMap((dir) => adapter.workspaces?.merges(packs, dir) ?? []),
   ];
-  for (const { path, additions } of settings) {
-    const before = readInside(root, path);
-    const { text, added } = mergeSettings(before, additions, path);
-    const kind = before === undefined ? "create" : added.length > 0 ? "update" : "unchanged";
-    const note = kind === "update" ? { note: `adds ${added.join(", ")}` } : {};
-    changes.push({ path, kind, before, after: text, ...note });
-  }
+  const changes: Change[] = [
+    planInstructions(root, adapter, packNames, detections),
+    ...merges.map((merge) => planMerge(root, merge)),
+  ];
 
   for (const { path, content } of output.files) {
     const before = readInside(root, path);
@@ -90,16 +132,24 @@ export function buildPlan(
     else if (options.force) changes.push({ path, kind: "overwrite", before, after: content });
     else changes.push({ path, kind: "skip", before, after: before, note: "already exists and differs" });
   }
-  return { packs: packNames, changes, warnings: output.warnings };
+  const present = adapter.warnIfPresent.filter(({ path }) => readInside(root, path) !== undefined);
+  return {
+    packs: packNames,
+    changes,
+    warnings: [...output.warnings, ...present.map(({ message }) => message)],
+  };
 }
 
 export function pendingChanges(plan: Plan): Change[] {
   return plan.changes.filter((change) => ["create", "update", "overwrite"].includes(change.kind));
 }
 
-/** Whether a package folder already has settings that agent-workspace added. */
+/** Whether sessions started in a package folder are covered, by the tool itself or by our files. */
 export function isPackageProtected(root: string, adapter: Adapter, dir: string): boolean {
-  const { path, additions } = adapter.packageSettings([loadPack(CORE)], dir);
-  const text = readInside(root, path);
-  return text !== undefined && additions.hooks.some((hook) => text.includes(hook.identity));
+  if (!adapter.workspaces) return true;
+  return adapter.workspaces.merges([loadPack(CORE)], dir).some((merge) => {
+    if (merge.kind !== "settings") return false;
+    const text = readInside(root, merge.path);
+    return text !== undefined && merge.additions.hooks.some((hook) => text.includes(hook.identity));
+  });
 }

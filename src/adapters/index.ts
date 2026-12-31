@@ -1,18 +1,15 @@
-import { UserError, usageError } from "../errors.js";
+import { usageError } from "../errors.js";
 import { claude } from "./claude.js";
+import { codex } from "./codex.js";
+import { cursor } from "./cursor.js";
 import type { Adapter } from "./types.js";
 
-export const AGENT_IDS = ["claude", "codex", "cursor"] as const;
-
-const ADAPTERS: Partial<Record<(typeof AGENT_IDS)[number], Adapter>> = { claude };
+export const ADAPTERS: readonly Adapter[] = [claude, codex, cursor];
 
 export function getAdapter(id: string): Adapter {
-  if (!(AGENT_IDS as readonly string[]).includes(id)) {
-    throw usageError(`Unknown agent "${id}". Use one of: ${AGENT_IDS.join(", ")}.`);
-  }
-  const adapter = ADAPTERS[id as (typeof AGENT_IDS)[number]];
+  const adapter = ADAPTERS.find((candidate) => candidate.id === id);
   if (!adapter) {
-    throw new UserError(`--agent ${id} is not supported yet. Only Claude Code (--agent claude) works today.`);
+    throw usageError(`Unknown agent "${id}". Use one of: ${ADAPTERS.map((a) => a.id).join(", ")}.`);
   }
   return adapter;
 }

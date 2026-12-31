@@ -1,9 +1,9 @@
 import { type Dirent, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { SETTINGS_PATH } from "../adapters/claude.js";
-import type { Adapter } from "../adapters/types.js";
+import type { Adapter, Merge } from "../adapters/types.js";
 import { detectStacks } from "../detect.js";
 import { parseFrontmatter } from "../frontmatter.js";
+import { mergeIgnore } from "../merge/ignore.js";
 import { hasHook, parseSettings, type SettingsAdditions } from "../merge/settings.js";
 import { availablePacks, loadPack } from "../packs.js";
 import { findInstalled, isPackageProtected } from "../plan.js";
@@ -40,23 +40,27 @@ export function doctor(root: string, adapter: Adapter): number {
     }
   };
 
+  const initCommand = `agent-workspace init${adapter.id === "claude" ? "" : ` --agent ${adapter.id}`}`;
+
   // Tools
-  const cli = findCommand(adapter.command);
-  if (!cli)
+  const command = adapter.commands.find((name) => findCommand(name));
+  const cli = command && findCommand(command);
+  if (!cli) {
+    const names = adapter.commands.map((name) => `"${name}"`).join(" or ");
     report(
-      "error",
-      `${adapter.title} not found: no "${adapter.command}" on PATH. Install: ${adapter.installUrl}`,
+      adapter.needsCommand ? "error" : "warn",
+      `${adapter.title} not found: no ${names} on PATH. Install: ${adapter.installUrl}`,
     );
-  else {
+  } else {
     const version = commandVersion(cli);
     if (version) report("ok", `${adapter.title}: ${version}`);
-    else report("error", `${adapter.title} is at ${cli}, but "${adapter.command} --version" failed`);
+    else report("error", `${adapter.title} is at ${cli}, but "${command} --version" failed`);
   }
 
   // The hooks run whichever `node` is on PATH, which may not be the one running this command.
   const node = findCommand("node");
   const nodeVersion = node ? commandVersion(node) : undefined;
-  const nodeEffect = "The protection and format hooks can't run; only the deny rules protect files.";
+  const nodeEffect = adapter.nodeMissing;
   if (!nodeVersion) report("warn", `No working "node" on PATH. ${nodeEffect} Install Node.js ${MIN_NODE}+.`);
   else if (Number(/^v(\d+)/.exec(nodeVersion)?.[1] ?? 0) < MIN_NODE) {
     report("warn", `Node.js ${nodeVersion} on PATH is older than ${MIN_NODE}. The hooks may not work.`);
@@ -66,7 +70,7 @@ export function doctor(root: string, adapter: Adapter): number {
   const detected = detectStacks(root);
   const state = attempt(() => findInstalled(root, adapter));
   if (state && !state.packs) {
-    report("error", "agent-workspace is not installed here. Run `agent-workspace init`.");
+    report("error", `agent-workspace is not installed here for ${adapter.title}. Run \`${initCommand}\`.`);
   }
   const known = availablePacks();
   for (const name of state?.packs ?? []) {
@@ -84,49 +88,53 @@ export function doctor(root: string, adapter: Adapter): number {
       else report("warn", `${command} not found: ${why}`);
     }
 
-    const output = adapter.render(packs, []);
+    const output = adapter.render(packs);
     let missing = 0;
     for (const file of output.files) {
       const text = attempt(() => readInside(root, file.path));
       if (text === undefined) {
         missing++;
-        report("error", `${file.path} is missing. Run \`agent-workspace init\` to restore it.`);
+        report("error", `${file.path} is missing. Run \`${initCommand}\` to restore it.`);
       } else if (!sameText(text, file.content)) {
         report("info", `${file.path} differs from the packaged version (customised or older)`);
       }
     }
     if (missing === 0) report("ok", `All ${output.files.length} installed files are present`);
 
-    const settings = [
-      ...(output.settings ? [output.settings] : []),
+    const merges = [
+      ...output.merges,
       ...detected.packageDirs
         .filter((dir) => attempt(() => isPackageProtected(root, adapter, dir)))
-        .map((dir) => adapter.packageSettings(packs, dir)),
+        .flatMap((dir) => adapter.workspaces?.merges(packs, dir) ?? []),
     ];
-    for (const { path: file, additions } of settings) checkSettings(root, file, additions, report);
+    for (const merge of merges) attempt(() => checkMerge(root, merge, initCommand, report));
+    for (const { path: file, message } of adapter.warnIfPresent) {
+      if (attempt(() => readInside(root, file)) !== undefined) report("info", message);
+    }
     const open = detected.packageDirs.filter((dir) => !attempt(() => isPackageProtected(root, adapter, dir)));
     if (open.length > 0) {
       report(
         "warn",
-        `File protection doesn't cover sessions started in: ${open.join(", ")}. Run \`agent-workspace init --workspaces\` to add it.`,
+        `File protection doesn't cover sessions started in: ${open.join(", ")}. Run \`${initCommand} --workspaces\` to add it.`,
       );
     }
   }
 
   // Any settings file or project-local file that turns hooks off
-  for (const file of [SETTINGS_PATH, ".claude/settings.local.json"]) {
+  const checked = packs.length > 0 ? adapter.render(packs).merges.map((merge) => merge.path) : [];
+  for (const file of adapter.hookSwitchFiles) {
     const text = attempt(() => readInside(root, file));
     if (text === undefined) continue;
     try {
       if (parseSettings(text, file).disableAllHooks === true)
         report("warn", `${file} sets disableAllHooks, so no hook runs`);
     } catch (error) {
-      if (file !== SETTINGS_PATH || packs.length === 0) report("error", (error as Error).message);
+      if (!checked.includes(file)) report("error", (error as Error).message);
     }
   }
 
-  checkAgents(root, report);
-  checkSkills(root, report);
+  checkAgents(root, adapter.agentsDir, report);
+  checkSkills(root, adapter.skillsDir, report);
   checkFormatters(root, [".", ...detected.packageDirs], report);
 
   log();
@@ -136,23 +144,29 @@ export function doctor(root: string, adapter: Adapter): number {
 
 type Report = (level: Level, message: string) => void;
 
-function checkSettings(root: string, file: string, additions: SettingsAdditions, report: Report): void {
-  let settings: Record<string, unknown>;
-  try {
-    const text = readInside(root, file);
-    if (text === undefined) {
-      report("error", `${file} is missing. Run \`agent-workspace init\`.`);
-      return;
-    }
-    settings = parseSettings(text, file);
-  } catch (error) {
-    report("error", (error as Error).message);
-    return;
+function checkMerge(root: string, merge: Merge, initCommand: string, report: Report): void {
+  const { path: file } = merge;
+  const text = readInside(root, file);
+  if (text === undefined) report("error", `${file} is missing. Run \`${initCommand}\`.`);
+  else if (merge.kind === "settings") checkSettings(parseSettings(text, file), file, merge.additions, report);
+  else {
+    const { added } = mergeIgnore(text, merge.patterns);
+    if (added > 0) report("warn", `${file} lacks ${added} of the protected file patterns`);
+    else report("ok", `${file}: ${merge.patterns.length} patterns cover env files, keys and lockfiles`);
   }
+}
+
+function checkSettings(
+  settings: Record<string, unknown>,
+  file: string,
+  additions: SettingsAdditions,
+  report: Report,
+): void {
   const deny = (settings.permissions as { deny?: unknown } | undefined)?.deny;
   const absent = additions.deny.filter((rule) => !(Array.isArray(deny) && deny.includes(rule)));
   if (absent.length > 0) report("warn", `${file} lacks ${absent.length} deny rules: ${absent.join(", ")}`);
-  else report("ok", `${file}: ${additions.deny.length} deny rules protect env files, keys and lockfiles`);
+  else if (additions.deny.length > 0)
+    report("ok", `${file}: ${additions.deny.length} deny rules protect env files, keys and lockfiles`);
   for (const { event, identity } of additions.hooks) {
     const groups = (settings.hooks as Record<string, unknown> | undefined)?.[event];
     if (hasHook(groups, identity)) report("ok", `${file}: ${event} hook is registered`);
@@ -161,15 +175,16 @@ function checkSettings(root: string, file: string, additions: SettingsAdditions,
 }
 
 /** Every agent in the project, including ones agent-workspace did not write. */
-function checkAgents(root: string, report: Report): void {
+function checkAgents(root: string, agentsDir: string, report: Report): void {
   const names = new Map<string, string>();
   const visit = (dir: string) => {
     for (const entry of listDir(path.join(root, dir))) {
       const file = `${dir}/${entry.name}`;
       if (entry.isDirectory()) visit(file);
-      if (entry.isDirectory() || !entry.name.endsWith(".md")) continue;
+      if (entry.isDirectory() || !/\.(md|toml)$/.test(entry.name)) continue;
       try {
-        const { data, body } = parseFrontmatter(readInside(root, file) ?? "");
+        const text = readInside(root, file) ?? "";
+        const { data, body } = file.endsWith(".toml") ? readTomlAgent(text) : parseFrontmatter(text);
         const name = data.name;
         if (typeof name !== "string") {
           report("info", `${file} has no name, so it is treated as documentation`);
@@ -188,13 +203,25 @@ function checkAgents(root: string, report: Report): void {
       }
     }
   };
-  visit(".claude/agents");
+  visit(agentsDir);
 }
 
-function checkSkills(root: string, report: Report): void {
+/** The top-level string keys of a Codex agent file. Not a full TOML parser: enough to spot gaps. */
+function readTomlAgent(text: string): { data: Record<string, unknown>; body: string } {
+  const data: Record<string, unknown> = {};
+  for (const [, key, value] of text.matchAll(
+    /^(name|description)[ \t]*=[ \t]*["'](.+?)["'][ \t]*(?:#.*)?$/gm,
+  )) {
+    if (key) data[key] = value;
+  }
+  if (!/^developer_instructions[ \t]*=/m.test(text)) throw new Error("developer_instructions is missing");
+  return { data, body: "" };
+}
+
+function checkSkills(root: string, skillsDir: string, report: Report): void {
   const names = new Map<string, string>();
-  for (const { name: skill } of listDir(path.join(root, ".claude/skills"))) {
-    const file = `.claude/skills/${skill}/SKILL.md`;
+  for (const { name: skill } of listDir(path.join(root, skillsDir))) {
+    const file = `${skillsDir}/${skill}/SKILL.md`;
     try {
       const text = readInside(root, file);
       if (text === undefined) continue;
@@ -205,7 +232,7 @@ function checkSkills(root: string, report: Report): void {
       const other = names.get(name);
       if (other) report("error", `${file} and ${other} both define the skill "${name}"`);
       names.set(name, file);
-      for (const ref of brokenReferences(body, path.join(root, `.claude/skills/${skill}`))) {
+      for (const ref of brokenReferences(body, path.join(root, skillsDir, skill))) {
         report("warn", `${file} refers to missing file ${ref}`);
       }
     } catch (error) {

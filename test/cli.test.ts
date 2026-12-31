@@ -162,17 +162,6 @@ test("without a terminal, init needs --yes or --dry-run", (t) => {
   assert.deepEqual(snapshot(root), before);
 });
 
-test("codex and cursor are rejected with a clear message", (t) => {
-  const root = fixture(t, "react");
-  const before = snapshot(root);
-  for (const agent of ["codex", "cursor"]) {
-    const { code, err } = run(root, ["init", "--yes", "--agent", agent]);
-    assert.equal(code, 1);
-    assert.match(err, new RegExp(`--agent ${agent} is not supported yet`));
-  }
-  assert.deepEqual(snapshot(root), before);
-});
-
 test("usage errors exit with code 2", (t) => {
   const root = tempDir(t);
   for (const args of [
