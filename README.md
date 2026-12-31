@@ -2,19 +2,50 @@
 
 Set up AI coding agents in your project with one command: subagents, skills, hooks and project instructions. It works with Claude Code (the default), Codex and Cursor.
 
-> **Status:** in development. See [docs/PLAN.md](docs/PLAN.md).
+## Quick start
 
-## Use it
+You need [Node.js 20+](https://nodejs.org) and one of these tools, installed and signed in: [Claude Code](https://code.claude.com/docs/en/setup), [Codex](https://learn.chatgpt.com/docs/codex/cli) or [Cursor](https://cursor.com/downloads).
 
-You need Node.js 20+ and the agent tool you use. In your project folder:
+**1. Preview.** In your project folder, see what would be added. This writes nothing:
+
+```sh
+npx github:jikoaldreisy/agent-workspace init --dry-run
+```
+
+For Codex or Cursor, add `--agent codex` or `--agent cursor` to every command here.
+
+**2. Install.** It shows the stacks it found and asks before writing:
 
 ```sh
 npx github:jikoaldreisy/agent-workspace init
 ```
 
-Add `--agent codex` or `--agent cursor` for those tools. You can run it once per tool in the same project.
+**3. Check.** This reports missing tools and files:
 
-npm 12 blocks installs from GitHub by default. There, use `npx --allow-git=all github:jikoaldreisy/agent-workspace init`.
+```sh
+npx github:jikoaldreisy/agent-workspace doctor
+```
+
+**4. Start your agent in the same folder** and accept its trust prompt. In Codex, also open `/hooks` and approve the two hooks.
+
+**5. Try a prompt** from the list below. When you're happy with the result, commit the new files so your team gets them too.
+
+> **npm 12** blocks installs from GitHub by default. There, use `npx --allow-git=all github:jikoaldreisy/agent-workspace init`.
+
+## Prompts to try first
+
+| Type this                                                    | What happens                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------- |
+| `/onboard`                                                   | Explains what the project does, how to run it, where to start |
+| `/plan-feature let users export their data as CSV`           | Writes a plan based on your code, before any code is written  |
+| `/fix-bug the total is wrong when the cart is empty`         | Writes a failing test first, then makes the smallest fix      |
+| `Run the tests with the test-runner agent`                   | Runs your project's own test command and reports what matters |
+| `Review my uncommitted changes with the code-reviewer agent` | Lists bugs and missing tests, without editing                 |
+| `/prepare-pr`                                                | Runs the checks, gets a review and drafts the description     |
+
+In Codex, type `$` instead of `/`, as in `$onboard`.
+
+## Commands
 
 | Command      | What it does                                              |
 | ------------ | --------------------------------------------------------- |
@@ -23,7 +54,16 @@ npm 12 blocks installs from GitHub by default. There, use `npx --allow-git=all g
 | `list`       | Shows packs, agents and skills                            |
 | `doctor`     | Checks the agent tool, installed files and required tools |
 
-Options: `--agent`, `--stack <a,b>`, `--dry-run`, `--yes`, `--force`, `--workspaces`. Existing files are never replaced without `--force`, and your own settings and CLAUDE.md or AGENTS.md text are kept.
+| Option                          | Effect                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `--agent claude\|codex\|cursor` | Tool to set up. Run it once per tool to use several in one project |
+| `--stack react,rust`            | Packs to install instead of the detected ones                      |
+| `--dry-run`                     | Shows the changes without writing anything                         |
+| `--yes`                         | Doesn't ask for confirmation                                       |
+| `--force`                       | Replaces existing files that differ from the packaged ones         |
+| `--workspaces`                  | Also protects sessions started in package folders (monorepos)      |
+
+**Your files are safe.** An existing file is skipped unless you pass `--force`. Your own settings are kept, and in CLAUDE.md or AGENTS.md only the block between the `agent-workspace` markers changes. Running `init` twice changes nothing.
 
 ## What you get
 
@@ -70,14 +110,9 @@ Agents are stopped from editing env files (except `.env.example`), private keys 
 - Claude Code and Codex can still read these files. `.cursorignore` blocks reading too.
 - Without Node.js on PATH the hook can't run and edits continue. Claude Code and Cursor keep their second layer; Codex has none.
 
-## Develop
+## Contribute
 
-```sh
-npm install
-npm run check   # lint, typecheck, tests and pack validator
-```
-
-`node scripts/verify-deny-rules.mjs` tests the protection against the real Claude Code CLI, using your account.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to add an agent, skill, pack or tool.
 
 ## License
 
