@@ -29,6 +29,10 @@ export function isNo(answer: string): boolean {
   return /^(n|no|q|quit)$/i.test(answer);
 }
 
+export function isYes(answer: string): boolean {
+  return /^(y|yes)$/i.test(answer);
+}
+
 export function printDetections(detections: Detection[], available: string[]): void {
   if (detections.length === 0) {
     log("No known stack found.");

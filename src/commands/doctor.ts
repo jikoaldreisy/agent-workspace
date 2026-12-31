@@ -4,9 +4,9 @@ import { SETTINGS_PATH } from "../adapters/claude.js";
 import type { Adapter } from "../adapters/types.js";
 import { detectStacks } from "../detect.js";
 import { parseFrontmatter } from "../frontmatter.js";
-import { hasHook, parseSettings } from "../merge/settings.js";
+import { hasHook, parseSettings, type SettingsAdditions } from "../merge/settings.js";
 import { availablePacks, loadPack } from "../packs.js";
-import { findInstalled } from "../plan.js";
+import { findInstalled, isPackageProtected } from "../plan.js";
 import { readInside } from "../safe-path.js";
 import { commandVersion, findCommand } from "../system.js";
 import { sameText } from "../text.js";
@@ -63,6 +63,7 @@ export function doctor(root: string, adapter: Adapter): number {
   } else report("ok", `Node.js for hooks: ${nodeVersion}`);
 
   // What is installed
+  const detected = detectStacks(root);
   const state = attempt(() => findInstalled(root, adapter));
   if (state && !state.packs) {
     report("error", "agent-workspace is not installed here. Run `agent-workspace init`.");
@@ -76,7 +77,9 @@ export function doctor(root: string, adapter: Adapter): number {
 
   if (packs.length > 0) {
     report("ok", `Installed packs: ${packs.map((pack) => pack.name).join(", ")}`);
-    for (const { command, why } of packs.flatMap((pack) => pack.tools)) {
+    const dirs = [".", ...detected.packageDirs];
+    for (const { command, why, whenFile } of packs.flatMap((pack) => pack.tools)) {
+      if (whenFile && !dirs.some((dir) => existsSync(path.join(root, dir, whenFile)))) continue;
       if (findCommand(command)) report("ok", `${command} found`);
       else report("warn", `${command} not found: ${why}`);
     }
@@ -94,23 +97,19 @@ export function doctor(root: string, adapter: Adapter): number {
     }
     if (missing === 0) report("ok", `All ${output.files.length} installed files are present`);
 
-    if (output.settings) {
-      const { path: file, additions } = output.settings;
-      const text = attempt(() => readInside(root, file));
-      const settings = text === undefined ? undefined : attempt(() => parseSettings(text, file));
-      if (text === undefined) report("error", `${file} is missing. Run \`agent-workspace init\`.`);
-      if (settings) {
-        const deny = (settings.permissions as { deny?: unknown } | undefined)?.deny;
-        const absent = additions.deny.filter((rule) => !(Array.isArray(deny) && deny.includes(rule)));
-        if (absent.length > 0)
-          report("warn", `${file} lacks ${absent.length} deny rules: ${absent.join(", ")}`);
-        else report("ok", `${additions.deny.length} deny rules protect env files, keys and lockfiles`);
-        for (const { event, identity } of additions.hooks) {
-          const groups = (settings.hooks as Record<string, unknown> | undefined)?.[event];
-          if (hasHook(groups, identity)) report("ok", `${event} hook is registered`);
-          else report("warn", `${file} doesn't register the ${event} hook ${identity}`);
-        }
-      }
+    const settings = [
+      ...(output.settings ? [output.settings] : []),
+      ...detected.packageDirs
+        .filter((dir) => attempt(() => isPackageProtected(root, adapter, dir)))
+        .map((dir) => adapter.packageSettings(packs, dir)),
+    ];
+    for (const { path: file, additions } of settings) checkSettings(root, file, additions, report);
+    const open = detected.packageDirs.filter((dir) => !attempt(() => isPackageProtected(root, adapter, dir)));
+    if (open.length > 0) {
+      report(
+        "warn",
+        `File protection doesn't cover sessions started in: ${open.join(", ")}. Run \`agent-workspace init --workspaces\` to add it.`,
+      );
     }
   }
 
@@ -128,7 +127,7 @@ export function doctor(root: string, adapter: Adapter): number {
 
   checkAgents(root, report);
   checkSkills(root, report);
-  checkFormatters(root, report);
+  checkFormatters(root, [".", ...detected.packageDirs], report);
 
   log();
   log(`${counts.error} errors, ${counts.warn} warnings`);
@@ -136,6 +135,30 @@ export function doctor(root: string, adapter: Adapter): number {
 }
 
 type Report = (level: Level, message: string) => void;
+
+function checkSettings(root: string, file: string, additions: SettingsAdditions, report: Report): void {
+  let settings: Record<string, unknown>;
+  try {
+    const text = readInside(root, file);
+    if (text === undefined) {
+      report("error", `${file} is missing. Run \`agent-workspace init\`.`);
+      return;
+    }
+    settings = parseSettings(text, file);
+  } catch (error) {
+    report("error", (error as Error).message);
+    return;
+  }
+  const deny = (settings.permissions as { deny?: unknown } | undefined)?.deny;
+  const absent = additions.deny.filter((rule) => !(Array.isArray(deny) && deny.includes(rule)));
+  if (absent.length > 0) report("warn", `${file} lacks ${absent.length} deny rules: ${absent.join(", ")}`);
+  else report("ok", `${file}: ${additions.deny.length} deny rules protect env files, keys and lockfiles`);
+  for (const { event, identity } of additions.hooks) {
+    const groups = (settings.hooks as Record<string, unknown> | undefined)?.[event];
+    if (hasHook(groups, identity)) report("ok", `${file}: ${event} hook is registered`);
+    else report("warn", `${file} doesn't register the ${event} hook ${identity}`);
+  }
+}
 
 /** Every agent in the project, including ones agent-workspace did not write. */
 function checkAgents(root: string, report: Report): void {
@@ -192,8 +215,7 @@ function checkSkills(root: string, report: Report): void {
 }
 
 /** Formatters the format hook would use but can't find. */
-function checkFormatters(root: string, report: Report): void {
-  const dirs = new Set([".", ...detectStacks(root).detections.map((d) => d.dir)]);
+function checkFormatters(root: string, dirs: string[], report: Report): void {
   const missing = new Set<string>();
   for (const dir of dirs) {
     const has = (...names: string[]) => names.some((name) => existsSync(path.join(root, dir, name)));

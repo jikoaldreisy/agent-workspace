@@ -1,0 +1,1 @@
+- Rust: respect each crate's edition, `rust-version`, feature flags and `no_std` setting. Don't add `unsafe`, a dependency or an `unwrap()` in library code without giving the reason.

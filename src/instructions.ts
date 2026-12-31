@@ -20,9 +20,7 @@ export function renderInstructions(packs: Pack[], detections: Detection[], style
   });
   if (stacks.length > 0) lines.push("Stacks in this repository:", "", ...stacks, "");
 
-  for (const pack of packs) {
-    if (pack.instructions) lines.push(pack.instructions, "");
-  }
+  lines.push(...packs.map((pack) => pack.instructions).filter(Boolean), "");
 
   const userOnly = packs.flatMap((pack) => pack.skills.filter((skill) => skill.userOnly));
   if (userOnly.length > 0) {

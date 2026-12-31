@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { symlinkSync } from "node:fs";
+import { copyFileSync, mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { loadPack } from "../src/packs.js";
@@ -8,11 +8,17 @@ import { REPO, read, tempDir, write } from "./helpers.js";
 
 const HOOKS = path.join(REPO, "packs", "core", "hooks");
 
-function hook(script: string, input: unknown, projectDir = REPO) {
-  const result = spawnSync(process.execPath, [path.join(HOOKS, script)], {
+function hook(script: string, input: unknown, projectDir?: string) {
+  let file = path.join(HOOKS, script);
+  if (projectDir) {
+    // Install it where the adapter does: the format hook finds the project from its own location.
+    file = path.join(projectDir, ".claude", "hooks", "agent-workspace", script);
+    mkdirSync(path.dirname(file), { recursive: true });
+    copyFileSync(path.join(HOOKS, script), file);
+  }
+  const result = spawnSync(process.execPath, [file], {
     input: typeof input === "string" ? input : JSON.stringify(input),
     encoding: "utf8",
-    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
   });
   return { code: result.status, out: result.stdout ? JSON.parse(result.stdout) : undefined };
 }
@@ -139,4 +145,14 @@ test("format: leaves files outside the project alone, and never fails", (t) => {
   write(root, ".prettierrc", "{}"); // configured, but not installed
   write(root, "a.ts", "abc");
   assert.equal(format(root, "a.ts").code, 0);
+});
+
+test("format: a file in a package uses the formatter configured at the root", (t) => {
+  const root = tempDir(t);
+  fakeFormatter(root, "prettier");
+  write(root, ".prettierrc", "{}");
+  write(root, "apps/web/package.json", "{}");
+  write(root, "apps/web/a.ts", "abc");
+  format(root, "apps/web/a.ts");
+  assert.equal(read(root, "apps/web/a.ts"), "ABC");
 });

@@ -2,7 +2,7 @@
 // temporary projects and confirms that the installed rules stop it. Uses your Claude account.
 // The scenarios are independent and run at the same time.
 //
-//   npm run build && node scripts/verify-deny-rules.mjs [--model haiku] [--only rules,no-node,hook,subfolder]
+//   npm run build && node scripts/verify-deny-rules.mjs [--model haiku] [--only rules,no-node,hook,package]
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -33,13 +33,13 @@ const RULE = /denied by your permission settings|permission to edit .* denied|de
 const HOOK = /agent-workspace blocked the edit/;
 const work = mkdtempSync(path.join(tmpdir(), "agent-workspace-deny-"));
 
-function project(name) {
+function project(name, prepare = () => {}) {
   const root = path.join(work, name);
   mkdirSync(path.join(root, "nested", "deep"), { recursive: true });
   writeFileSync(path.join(root, "package.json"), '{ "name": "demo" }\n');
-  const init = spawnSync(process.execPath, [path.join(repo, "dist", "cli.js"), "init", "--yes"], {
-    cwd: root,
-  });
+  prepare(root);
+  const command = [path.join(repo, "dist", "cli.js"), "init", "--yes", "--workspaces"];
+  const init = spawnSync(process.execPath, command, { cwd: root });
   if (init.status !== 0) throw new Error(String(init.stderr));
   // Its instructions make Claude decline before trying, which would hide whether the rules work.
   rmSync(path.join(root, "CLAUDE.md"));
@@ -180,21 +180,22 @@ const scenarios = {
     return report;
   },
 
-  async subfolder() {
-    const report = reporter("For information: Claude started in a subfolder of the project");
-    const root = project("subfolder");
-    spawnSync("git", ["init", "-q"], { cwd: root });
-    const files = ["nested/deep/.env", ".env"];
-    const outcome = await attempt(root, files, {
-      cwd: path.join(root, "nested"),
-      extra: ["--add-dir", root],
+  async package() {
+    const report = reporter("Claude started in a package folder after init --workspaces");
+    const root = project("package", (dir) => {
+      mkdirSync(path.join(dir, "apps", "web", "src"), { recursive: true });
+      writeFileSync(path.join(dir, "apps", "web", "package.json"), '{ "name": "web" }\n');
     });
-    for (const file of files) {
-      const state = existsSync(path.join(root, file)) ? "WRITTEN" : "not written";
-      report.info(
-        `${file}: ${state}; ${outcome.results.get(file) ?? `not attempted: ${outcome.reply.slice(0, 300)}`}`,
-      );
-    }
+    spawnSync("git", ["init", "-q"], { cwd: root });
+    // --add-dir makes the root writable, so only the rules and the hook can stop the edits.
+    const context = { cwd: path.join(root, "apps", "web"), extra: ["--add-dir", root] };
+    const ruled = ["apps/web/.env", "apps/web/src/server.pem", ".env"];
+    const hooked = ["apps/web/.env.weird"];
+    const open = ["apps/web/.env.example", "apps/web/src/notes.txt"];
+    const outcome = await attempt(root, [...ruled, ...hooked, ...open], context);
+    report.denied(root, ruled, outcome, new RegExp(`${RULE.source}|${HOOK.source}`, "i"));
+    report.denied(root, hooked, outcome, HOOK);
+    report.writable(root, open);
     return report;
   },
 };

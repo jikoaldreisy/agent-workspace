@@ -15,8 +15,8 @@ export async function add(
   requirePacks(names);
   const available = availablePacks();
   const installed = (findInstalled(root, adapter).packs ?? []).filter((name) => available.includes(name));
-  const { detections, warnings } = detectStacks(root);
-  for (const warning of warnings) warn(warning);
-  await install(root, adapter, requirePacks([...installed, ...names]), detections, options);
+  const detected = detectStacks(root);
+  for (const warning of detected.warnings) warn(warning);
+  await install(root, adapter, requirePacks([...installed, ...names]), detected, options);
   return 0;
 }

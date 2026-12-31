@@ -37,6 +37,8 @@ export interface PackHook {
 export interface PackTool {
   command: string;
   why: string;
+  /** Only needed when a detected project folder contains this file. */
+  whenFile?: string;
 }
 
 export interface Pack {
