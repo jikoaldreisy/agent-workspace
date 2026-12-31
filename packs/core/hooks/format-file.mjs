@@ -1,6 +1,6 @@
-// Installed by agent-workspace. Runs after Claude edits a file and formats that one file,
-// only when the project already has a formatter configured. It never blocks: if the
-// formatter is missing or fails, the file is left as Claude wrote it.
+// Installed by agent-workspace. Runs after the agent edits files and formats only those files,
+// and only when the project already has a formatter configured. It never blocks: if the
+// formatter is missing or fails, the file is left as the agent wrote it.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -99,15 +99,28 @@ function rustfmt(file, { dir, dirs }) {
   if (formatted && formatted !== source && read(file) === source) writeFileSync(file, formatted);
 }
 
-function main(input) {
-  const { tool_input: toolInput } = JSON.parse(input);
-  // This script lives in <root>/.claude/hooks/agent-workspace/. CLAUDE_PROJECT_DIR may be a
-  // package folder below the root, where a shared formatter configuration wouldn't be found.
-  const root = realpathSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."));
-  const file = realpathSync(toolInput.file_path);
+/**
+ * The files an edit touches. Claude Code sends tool_input.file_path or notebook_path, Codex sends
+ * patch text in tool_input.command, and Cursor's afterFileEdit sends file_path at the top level.
+ */
+function editedFiles({ cwd, file_path: topLevel, tool_name: tool, tool_input: raw }) {
+  const input = (typeof raw === "string" ? JSON.parse(raw) : raw) ?? {};
+  const files = [topLevel, input.file_path, input.notebook_path, input.path];
+  if (tool === "apply_patch") {
+    const headers = /^\s*\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$/gm;
+    for (const [, file] of String(input.command).matchAll(headers)) files.push(file);
+  }
+  const base = typeof cwd === "string" ? cwd : process.cwd();
+  return files.filter((file) => typeof file === "string" && file).map((file) => ({ file, base }));
+}
+
+/** Format one file. Returns its project-relative path if that changed it. */
+function format(root, { file: name, base }) {
+  const file = realpathSync(path.resolve(base, name));
   const relative = path.relative(root, file);
   const segments = relative.split(path.sep);
-  if (segments[0] === ".." || path.isAbsolute(relative) || segments.includes("node_modules")) return;
+  if (segments[0] === ".." || path.isAbsolute(relative) || segments.includes("node_modules"))
+    return undefined;
 
   const dirs = [];
   for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
@@ -115,22 +128,40 @@ function main(input) {
     if (dir === root || dir === path.dirname(dir)) break;
   }
   const formatter = findFormatter(file, dirs);
-  if (!formatter) return;
+  if (!formatter) return undefined;
 
   const before = read(file);
   formatter.run(file, { dir: formatter.dir, dirs });
-  if (read(file) !== before) {
-    const note = `The project's formatter changed ${relative} after your edit. Read it again before editing it further.`;
+  return read(file) === before ? undefined : relative;
+}
+
+function main(text) {
+  const input = JSON.parse(text);
+  // This script lives in <root>/.<tool>/hooks/agent-workspace/. The session may have started in a
+  // package folder below the root, where a shared formatter configuration wouldn't be found.
+  const root = realpathSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".."));
+  const changed = [];
+  for (const entry of editedFiles(input)) {
+    try {
+      const file = format(root, entry);
+      if (file) changed.push(file);
+    } catch {
+      // Deleted by the patch, or the formatter failed. Carry on with the others.
+    }
+  }
+  // Cursor's afterFileEdit has no output format, so only the other tools get the note.
+  if (changed.length > 0 && input.hook_event_name !== "afterFileEdit") {
+    const note = `The project's formatter changed ${changed.join(", ")} after your edit. Read it again before editing it further.`;
     console.log(
       JSON.stringify({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: note } }),
     );
   }
 }
 
-let input = "";
-for await (const chunk of process.stdin) input += chunk;
+let text = "";
+for await (const chunk of process.stdin) text += chunk;
 try {
-  main(input);
+  main(text);
 } catch {
   // Formatting is a convenience; never get in the way of the edit.
 }

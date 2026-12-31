@@ -45,7 +45,9 @@ export async function install(
     force: options.force,
     packageDirs: options.workspaces ? packageDirs : [],
   });
-  if (options.workspaces && packageDirs.length === 0)
+  if (options.workspaces && !adapter.workspaces)
+    log(`--workspaces isn't needed: ${adapter.title} loads the root's configuration from package folders.`);
+  else if (options.workspaces && packageDirs.length === 0)
     warn("--workspaces: no package folders found below this one.");
   log(`Packs: ${packs.join(", ")}`);
   log(`Files for ${adapter.title}:`);

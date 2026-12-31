@@ -8,9 +8,12 @@ const additions: SettingsAdditions = {
   hooks: [
     {
       event: "PreToolUse",
-      matcher: "Edit",
+
       identity: "hooks/protect.mjs",
-      handler: { type: "command", command: "node", args: ["x/hooks/protect.mjs"], timeout: 10 },
+      entry: {
+        matcher: "Edit",
+        hooks: [{ type: "command", command: "node", args: ["x/hooks/protect.mjs"], timeout: 10 }],
+      },
     },
   ],
 };
@@ -60,18 +63,18 @@ test("settings: refuses invalid JSON, comments and unexpected types", () => {
 
 test("markers: appends, then replaces only the block", () => {
   const mine = "# My project\n\nMy rules.\n";
-  const first = upsertBlock(mine, renderBlock(["core"], "one"), "CLAUDE.md");
+  const first = upsertBlock(mine, renderBlock({ packs: ["core"] }, "one"), "CLAUDE.md");
   assert.ok(first.startsWith(mine));
   const edited = `${first}\nAfter.\n`;
-  const second = upsertBlock(edited, renderBlock(["core", "rust"], "two"), "CLAUDE.md");
+  const second = upsertBlock(edited, renderBlock({ packs: ["core", "rust"] }, "two"), "CLAUDE.md");
   assert.ok(second.startsWith(mine) && second.endsWith("\nAfter.\n"));
   assert.ok(second.includes("two") && !second.includes("one"));
-  assert.deepEqual(readInstalledPacks(second, "CLAUDE.md"), ["core", "rust"]);
-  assert.equal(upsertBlock(second, renderBlock(["core", "rust"], "two"), "CLAUDE.md"), second);
+  assert.deepEqual(readInstalledPacks(second, "CLAUDE.md"), { packs: ["core", "rust"] });
+  assert.equal(upsertBlock(second, renderBlock({ packs: ["core", "rust"] }, "two"), "CLAUDE.md"), second);
 });
 
 test("markers: keeps CRLF and content containing $ sequences", () => {
-  const result = upsertBlock("a\r\nb", renderBlock(["core"], "cost $& $1"), "CLAUDE.md");
+  const result = upsertBlock("a\r\nb", renderBlock({ packs: ["core"] }, "cost $& $1"), "CLAUDE.md");
   assert.ok(!/[^\r]\n/.test(result));
   assert.ok(result.includes("cost $& $1"));
 });

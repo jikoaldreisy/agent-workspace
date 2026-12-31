@@ -49,8 +49,8 @@ export async function init(
     log();
     log(`File protection doesn't cover sessions started in: ${unprotected.join(", ")}`);
     if (isInteractive() && !options.yes && !options.dryRun) {
-      workspaces = isYes(await ask("Add a .claude/settings.json to these folders too? [y/N] "));
-    } else log("Pass --workspaces to add a .claude/settings.json to these folders too.");
+      workspaces = isYes(await ask(`Add ${adapter.workspaces?.files} to these folders too? [y/N] `));
+    } else log(`Pass --workspaces to add ${adapter.workspaces?.files} to these folders too.`);
   }
 
   // Packs that were installed earlier stay, even if this run didn't name them.
@@ -60,10 +60,7 @@ export async function init(
     log();
     log("Next steps:");
     log("  1. Review the new files with `git status`, then commit them for your team.");
-    log(
-      `  2. Start \`${adapter.command}\` in this folder and accept the trust prompt. The file protection only applies in folders with a .claude/settings.json.`,
-    );
-    log("  3. Try: /onboard");
+    for (const [index, step] of adapter.nextSteps.entries()) log(`  ${index + 2}. ${step}`);
   }
   return 0;
 }
